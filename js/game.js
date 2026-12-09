@@ -406,8 +406,10 @@ class Game {
     this._animId = requestAnimationFrame(t => this._loop(t));
 
     const elapsed = now - this._lastTick;
-    if (elapsed >= this._tickInterval) {
-      this._lastTick = now - (elapsed % this._tickInterval);
+    // Slow power-up: ticks twice as long while active (the base interval stays untouched)
+    const interval = this._tickInterval * (this.activePowerUp?.id === 'slow' ? 2 : 1);
+    if (elapsed >= interval) {
+      this._lastTick = now - (elapsed % interval);
       this._tick();
     }
 
@@ -446,8 +448,10 @@ class Game {
       }
     }
 
-    /* Self collision */
-    const hitSelf = this.snake.some(s => s.x === nx && s.y === ny);
+    /* Self collision (the tail cell is freed this tick unless a fruit is eaten) */
+    const growing = this.fruits.some(f => f.x === nx && f.y === ny);
+    const body = growing ? this.snake : this.snake.slice(0, -1);
+    const hitSelf = body.some(s => s.x === nx && s.y === ny);
     if (hitSelf) {
       const canPass = this.activePowerUp?.id === 'invincible' || this.activePowerUp?.id === 'ghost';
       if (!canPass) { this._gameOver(); return; }
@@ -470,6 +474,7 @@ class Game {
       this.score += pts;
       this.fruitsEaten++;
       this.maxLength = Math.max(this.maxLength, this.snake.length);
+      if (this._onScoreChange) this._onScoreChange(this.score);
 
       audioManager.playEat();
       this._spawnFruit();
@@ -507,15 +512,7 @@ class Game {
     this._powerUpActiveStart = Date.now();
     audioManager.playPowerUp();
 
-    /* Slow: halve tick speed */
-    if (type.id === 'slow') {
-      this._tickInterval *= 2;
-    }
-
     this._powerUpTimer = setTimeout(() => {
-      if (type.id === 'slow') {
-        this._tickInterval = Math.round(this._tickInterval / 2);
-      }
       this.activePowerUp = null;
       audioManager.playPowerUpExpired();
       if (this._onPowerUpChange) this._onPowerUpChange(null);

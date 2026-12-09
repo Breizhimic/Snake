@@ -232,7 +232,6 @@ class Game {
     this.fruits      = [];
     this.powerUpItem = null;     // current spawned powerup on grid
     this.activePowerUp  = null;  // currently active effect
-    this._powerUpTimer  = null;
     this.obstacles   = [];
     this.fruitsEaten = 0;
     this.maxLength   = 0;
@@ -330,6 +329,8 @@ class Game {
     const tick = () => {
       if (this.state === 'gameover') return;
       if (this.pendingObstacles.length === 0) return;
+      // En pause : le clignotement attend (sinon les blocs deviennent solides sans prévenir)
+      if (this.state === 'paused') { setTimeout(tick, BLINK_HALF_DURATION); return; }
 
       // Avance tous les blocs d'un demi-cycle
       this.pendingObstacles.forEach(o => o.blinkCount++);
@@ -357,10 +358,7 @@ class Game {
     if (!cell) return;
     const type = POWERUP_TYPES[randInt(0, POWERUP_TYPES.length)];
     const spawnTime = Date.now();
-    this.powerUpItem = { ...cell, ...type, spawnTime };
-    setTimeout(() => {
-      if (this.powerUpItem?.spawnTime === spawnTime) this.powerUpItem = null;
-    }, 5000);
+    this.powerUpItem = { ...cell, ...type, spawnTime }; // expires in _tick after 5 s of play
   }
 
   /* --- Direction ---------------------------------------- */
@@ -382,19 +380,24 @@ class Game {
   pause() {
     if (this.state !== 'running') return;
     this.state = 'paused';
+    this._pausedAt = Date.now();
     cancelAnimationFrame(this._animId);
   }
 
   resume() {
     if (this.state !== 'paused') return;
     this.state = 'running';
+    // Shift the play-time clocks by the pause, so it uses up no power-up or game time
+    const pausedFor = Date.now() - this._pausedAt;
+    this.startTime += pausedFor;
+    this._powerUpActiveStart += pausedFor;
+    if (this.powerUpItem) this.powerUpItem.spawnTime += pausedFor;
     this._lastTick = performance.now();
     this._loop(performance.now());
   }
 
   restart() {
     cancelAnimationFrame(this._animId);
-    if (this._powerUpTimer) clearTimeout(this._powerUpTimer);
     this.activePowerUp = null;
     this.powerUpItem = null;
     this._init();
@@ -419,6 +422,13 @@ class Game {
   /* --- Tick (game logic) -------------------------------- */
   _tick() {
     if (this._waitingFirstInput) return;
+
+    /* Active power-up ends (play time: resume() shifts its start by the pause) */
+    if (this.activePowerUp && Date.now() - this._powerUpActiveStart >= this.activePowerUp.duration) {
+      this.activePowerUp = null;
+      audioManager.playPowerUpExpired();
+      if (this._onPowerUpChange) this._onPowerUpChange(null);
+    }
 
     /* Apply pending direction */
     if (this._pendingDir) {
@@ -507,16 +517,9 @@ class Game {
 
   /* --- Power-Ups ---------------------------------------- */
   _activatePowerUp(type) {
-    if (this._powerUpTimer) clearTimeout(this._powerUpTimer);
     this.activePowerUp = type;
     this._powerUpActiveStart = Date.now();
     audioManager.playPowerUp();
-
-    this._powerUpTimer = setTimeout(() => {
-      this.activePowerUp = null;
-      audioManager.playPowerUpExpired();
-      if (this._onPowerUpChange) this._onPowerUpChange(null);
-    }, type.duration);
 
     if (this._onPowerUpChange) this._onPowerUpChange(type);
     if (this._onScoreChange)   this._onScoreChange(this.score);
